@@ -1,6 +1,6 @@
 using System;
 using System.Globalization;
-using KinematicsGPT5; // Reference to your kinematics library
+using AnalyticalJacobianDlsSolver = Kinematics.AnalyticalJacobianDls.AnalyticalJacobianDlsSolver;
 
 public class Program
 {
@@ -9,10 +9,10 @@ public class Program
         // Set culture for consistent decimal formatting
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
-        var kin = new KinematicsSolver();
+        var kin = new AnalyticalJacobianDlsSolver();
 
         Console.WriteLine("=============================================");
-        Console.WriteLine("    KinematicsGPT5 Library Test");
+        Console.WriteLine("    Analytical Jacobian DLS Library Test");
         Console.WriteLine("=============================================");
 
         // Initial pose: all joint angles zero
@@ -39,33 +39,33 @@ public class Program
         Console.WriteLine("[2.1] Target pose from FK:");
         Console.WriteLine($"  {FormatPose(T_fk)}");
 
-        // IK1: Geometric approach
-        Console.WriteLine("\n[2.2] InverseGeometric IK...");
-        double[][] ik_geo_solutions = kin.InverseGeometric(T_fk, mount, tool, verbose: 1);
+        // IK1: deterministic multi-start DLS search
+        Console.WriteLine("\n[2.2] InverseMultiStartDls (analytical-Jacobian DLS)...");
+        double[][] ik_multistart_solutions = kin.InverseMultiStartDls(T_fk, mount, tool, verbose: 1);
 
-        if (ik_geo_solutions == null || ik_geo_solutions.Length == 0)
+        if (ik_multistart_solutions == null || ik_multistart_solutions.Length == 0)
         {
-            Console.WriteLine("  [Geo IK] No solutions returned.");
+            Console.WriteLine("  [Multi-start DLS] No solutions returned.");
         }
         else
         {
-            Console.WriteLine($"  [Geo IK] {ik_geo_solutions.Length} solution(s) returned. Verifying by FK:");
-            for (int i = 0; i < ik_geo_solutions.Length; i++)
+            Console.WriteLine($"  [Multi-start DLS] {ik_multistart_solutions.Length} solution(s) returned. Verifying by FK:");
+            for (int i = 0; i < ik_multistart_solutions.Length; i++)
             {
-                double[] qg = ik_geo_solutions[i];
-                double[,] T_from_geo = kin.Forward(qg, tool, mount, verbose: 0);
-                bool match = IsPoseEqual(T_from_geo, T_fk, tolPos: 1e-3, tolOri: 1e-3);
-                Console.WriteLine($"    Solution #{i + 1}: {FormatAngles(qg)} -> FK matches target: {(match ? "OK" : "NG")}");
+                double[] qCandidate = ik_multistart_solutions[i];
+                double[,] T_from_candidate = kin.Forward(qCandidate, tool, mount, verbose: 0);
+                bool match = IsPoseEqual(T_from_candidate, T_fk, tolPos: 1e-3, tolOri: 1e-3);
+                Console.WriteLine($"    Solution #{i + 1}: {FormatAngles(qCandidate)} -> FK matches target: {(match ? "OK" : "NG")}");
             }
         }
 
-        bool foundJacobianInGeo = false;
+        bool foundJacobianInMultiStart = false;
         double[] ik_jac_solution = null;
         bool jacobianSuccess = false;
 
         // IK2: Jacobian approach
         Console.WriteLine("\n[2.3] InverseJacobian IK...");
-        ik_jac_solution = kin.InverseJacobian(T_fk, q_basic, mount, tool, out jacobianSuccess, verbose: 1);
+        ik_jac_solution = kin.InverseJacobianDls(T_fk, q_basic, mount, tool, out jacobianSuccess, verbose: 1);
 
         if (!jacobianSuccess || ik_jac_solution == null)
         {
@@ -80,20 +80,20 @@ public class Program
             Console.WriteLine($"  FK( JacobianSolution ) matches target: {(jacMatch ? "OK" : "NG")}");
         }
 
-        // Check if Jacobian solution is contained in geometric solutions
-        if (ik_geo_solutions != null && jacobianSuccess)
+        // Check whether the Jacobian solution appears in the multi-start results
+        if (ik_multistart_solutions.Length > 0 && jacobianSuccess)
         {
-            foreach (var geo in ik_geo_solutions)
+            foreach (var candidate in ik_multistart_solutions)
             {
-                if (IsAnglesEqual(geo, ik_jac_solution))
+                if (IsAnglesEqual(candidate, ik_jac_solution))
                 {
-                    foundJacobianInGeo = true;
+                    foundJacobianInMultiStart = true;
                     break;
                 }
             }
         }
 
-        Console.WriteLine($"\n  [Check] Jacobian IK solution is in Geometric IK solutions: {(foundJacobianInGeo ? "OK" : "NG")}");
+        Console.WriteLine($"\n  [Check] Jacobian IK solution is in multi-start DLS results: {(foundJacobianInMultiStart ? "OK" : "NG")}");
         Console.WriteLine();
     }
 

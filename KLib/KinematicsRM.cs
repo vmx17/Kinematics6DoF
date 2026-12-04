@@ -186,6 +186,7 @@ namespace KinematicsRM
 
         public double[,] Forward(double[] q, int verbose = 0)
         {
+            ValidateJointAngles(q, nameof(q));
             var transforms = GetFrameTransforms(q); // includes TCP
             if (verbose > 0)
             {
@@ -281,65 +282,121 @@ namespace KinematicsRM
             double damping = 1e-3,
             int verbose = 0)
         {
-            var q = (double[])q_initial.Clone();
-            ClampToLimits(q);
+            ValidateTarget(T_target, nameof(T_target));
+            ValidateJointAngles(q_initial, nameof(q_initial));
+            if (maxIterations <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxIterations), "Must be greater than zero.");
+            if (!double.IsFinite(tolerance) || tolerance <= 0.0)
+                throw new ArgumentOutOfRangeException(nameof(tolerance), "Must be finite and greater than zero.");
+            if (!double.IsFinite(alpha) || alpha <= 0.0)
+                throw new ArgumentOutOfRangeException(nameof(alpha), "Must be finite and greater than zero.");
+            if (!double.IsFinite(damping) || damping <= 0.0)
+                throw new ArgumentOutOfRangeException(nameof(damping), "Must be finite and greater than zero.");
 
-            for (var iter = 0; iter < maxIterations; iter++)
+            var seeds = new List<double[]> { (double[])q_initial.Clone() };
+            for (var seedIndex = 0; ; seedIndex++)
             {
-                var T_cur = Forward(q);
-                var err = PoseErrorFull(T_cur, T_target);
-                var errNorm = MathUtil.Norm(err);
-                if (errNorm < tolerance)
+                if (seedIndex == 1)
                 {
-                    success = true;
-                    if (verbose > 0) Console.WriteLine($"[InverseJacobian] Converged iter={iter} err={errNorm:E3}");
-                    return q;
+                    foreach (var geometricSeed in InverseGeometric(T_target, verbose: 0))
+                    {
+                        if (!seeds.Any(seed => JointVectorMaxError(seed, geometricSeed) < 1e-6))
+                            seeds.Add((double[])geometricSeed.Clone());
+                    }
                 }
 
-                var J = CalculateJacobian(q);
-                var JJt = new double[6, 6];
-                for (var r = 0; r < 6; r++)
-                    for (var c = 0; c < 6; c++)
-                        for (var k = 0; k < 6; k++)
-                            JJt[r, c] += J[r, k] * J[c, k];
+                if (seedIndex >= seeds.Count)
+                    break;
 
-                for (var i = 0; i < 6; i++)
-                    JJt[i, i] += damping * damping;
-
-                var y = SolveSymmetric6(JJt, err);
-                if (y == null) break;
-                var JT = MathUtil.Transpose(J);
-                var dq = MathUtil.MatVecMul(JT, y);
-
-                for (var i = 0; i < 6; i++)
-                    q[i] = MathUtil.NormalizeAngle(q[i] + alpha * dq[i]);
-
+                var seed = seeds[seedIndex];
+                var q = (double[])seed.Clone();
                 ClampToLimits(q);
-                if (verbose > 1)
-                    Console.WriteLine($" iter {iter} err={errNorm:E3}");
+
+                for (var iter = 0; iter < maxIterations; iter++)
+                {
+                    var T_cur = Forward(q);
+                    var error = PoseErrorFull(T_cur, T_target);
+                    var errorNorm = MathUtil.Norm(error);
+                    if (errorNorm < tolerance || PoseClose(T_cur, T_target, tolerance, tolerance))
+                    {
+                        success = true;
+                        if (verbose > 0) Console.WriteLine($"[InverseJacobian] Converged iter={iter} err={errorNorm:E3}");
+                        return q;
+                    }
+
+                    var jacobian = CalculateJacobian(q);
+                    var normal = new double[6, 6];
+                    for (var row = 0; row < 6; row++)
+                        for (var column = 0; column < 6; column++)
+                            for (var task = 0; task < 6; task++)
+                                normal[row, column] += jacobian[row, task] * jacobian[column, task];
+
+                    for (var i = 0; i < 6; i++)
+                        normal[i, i] += damping * damping;
+
+                    var y = SolveSymmetric6(normal, error);
+                    if (y == null)
+                        break;
+                    var dq = MathUtil.MatVecMul(MathUtil.Transpose(jacobian), y);
+                    for (var i = 0; i < 6; i++)
+                        q[i] += alpha * dq[i];
+                    ClampToLimits(q);
+
+                    if (verbose > 1)
+                        Console.WriteLine($" iter {iter} err={errorNorm:E3}");
+                }
+
+                if (PoseClose(Forward(q), T_target, tolerance, tolerance))
+                {
+                    success = true;
+                    return q;
+                }
             }
+
             success = false;
             return null;
         }
 
+        private static double JointVectorMaxError(double[] a, double[] b)
+        {
+            var maxError = 0.0;
+            for (var i = 0; i < Math.Min(a.Length, b.Length); i++)
+            {
+                var difference = MathUtil.NormalizeAngle(a[i] - b[i]);
+                maxError = Math.Max(maxError, Math.Abs(difference));
+            }
+            return maxError;
+        }
+
         private double[,] CalculateJacobian(double[] q)
         {
-            int[] axisFrameIdx = { 0, 1, 2, 4, 5, 6 };
             var J = new double[6, 6];
-            var transforms = GetFrameTransforms(q);
-            var p_eff = new[] { transforms[^1][0, 3], transforms[^1][1, 3], transforms[^1][2, 3] };
+            var tcp = Forward(q);
+            var pEff = new[] { tcp[0, 3], tcp[1, 3], tcp[2, 3] };
+            var transform = MathUtil.Identity();
 
             for (var joint = 0; joint < 6; joint++)
             {
-                var Tz = transforms[axisFrameIdx[joint]];
-                var z = new[] { Tz[0, 2], Tz[1, 2], Tz[2, 2] };
-                var o = new[] { Tz[0, 3], Tz[1, 3], Tz[2, 3] };
-                var Jv = MathUtil.Cross(z, MathUtil.Sub(p_eff, o));
+                transform = MathUtil.MatMul(transform, MathUtil.RotX(_mdh.Alpha[joint]));
+                transform = MathUtil.MatMul(transform, MathUtil.TransX(_mdh.A[joint]));
+
+                var axis = new[] { transform[0, 2], transform[1, 2], transform[2, 2] };
+                var origin = new[] { transform[0, 3], transform[1, 3], transform[2, 3] };
+                var linear = MathUtil.Cross(axis, MathUtil.Sub(pEff, origin));
                 for (var r = 0; r < 3; r++)
                 {
-                    J[r, joint] = Jv[r];
-                    J[r + 3, joint] = z[r];
+                    J[r, joint] = linear[r];
+                    J[r + 3, joint] = axis[r];
                 }
+
+                transform = MathUtil.MatMul(transform, MathUtil.RotZ(q[joint] + _mdh.Offset[joint]));
+                transform = MathUtil.MatMul(transform, MathUtil.TransZ(_mdh.D[joint]));
+                if (joint == 2)
+                    transform = MathUtil.MatMul(transform, MathUtil.DHTransform(
+                        _mdh.ElbowTheta,
+                        _mdh.ElbowD,
+                        _mdh.ElbowA,
+                        _mdh.ElbowAlpha));
             }
             return J;
         }
@@ -350,48 +407,81 @@ namespace KinematicsRM
             for (var i = 0; i < 3; i++)
                 err[i] = T_target[i, 3] - T_cur[i, 3];
 
-            var R_cur = new double[3, 3];
-            var R_tar = new double[3, 3];
-            for (var i = 0; i < 3; i++)
-                for (var j = 0; j < 3; j++)
-                {
-                    R_cur[i, j] = T_cur[i, j];
-                    R_tar[i, j] = T_target[i, j];
-                }
             var R_err = new double[3, 3];
             for (var i = 0; i < 3; i++)
                 for (var j = 0; j < 3; j++)
                     for (var k = 0; k < 3; k++)
-                        R_err[i, j] += R_cur[k, i] * R_tar[k, j];
+                        R_err[i, j] += T_target[i, k] * T_cur[j, k];
 
             var trace = R_err[0, 0] + R_err[1, 1] + R_err[2, 2];
-            double[] w;
-            if (trace > 2.999999)
+            var angle = Math.Acos(Math.Clamp((trace - 1.0) * 0.5, -1.0, 1.0));
+            var skew = new[]
             {
-                w = new[]
+                R_err[2, 1] - R_err[1, 2],
+                R_err[0, 2] - R_err[2, 0],
+                R_err[1, 0] - R_err[0, 1]
+            };
+
+            if (angle < 1e-8)
+            {
+                for (var i = 0; i < 3; i++)
+                    err[i + 3] = 0.5 * skew[i];
+            }
+            else if (Math.PI - angle < 1e-6)
+            {
+                var axis = new[]
                 {
-                    0.5*(R_err[2,1]-R_err[1,2]),
-                    0.5*(R_err[0,2]-R_err[2,0]),
-                    0.5*(R_err[1,0]-R_err[0,1])
+                    Math.Sqrt(Math.Max(0.0, (R_err[0, 0] + 1.0) * 0.5)),
+                    Math.Sqrt(Math.Max(0.0, (R_err[1, 1] + 1.0) * 0.5)),
+                    Math.Sqrt(Math.Max(0.0, (R_err[2, 2] + 1.0) * 0.5))
                 };
+
+                if (axis[0] >= axis[1] && axis[0] >= axis[2])
+                {
+                    axis[1] = Math.CopySign(axis[1], R_err[0, 1] + R_err[1, 0]);
+                    axis[2] = Math.CopySign(axis[2], R_err[0, 2] + R_err[2, 0]);
+                }
+                else if (axis[1] >= axis[2])
+                {
+                    axis[0] = Math.CopySign(axis[0], R_err[0, 1] + R_err[1, 0]);
+                    axis[2] = Math.CopySign(axis[2], R_err[1, 2] + R_err[2, 1]);
+                }
+                else
+                {
+                    axis[0] = Math.CopySign(axis[0], R_err[0, 2] + R_err[2, 0]);
+                    axis[1] = Math.CopySign(axis[1], R_err[1, 2] + R_err[2, 1]);
+                }
+
+                var axisNorm = MathUtil.Norm(axis);
+                for (var i = 0; i < 3; i++)
+                    err[i + 3] = angle * axis[i] / axisNorm;
             }
             else
             {
-                var cosA = (trace - 1) * 0.5;
-                cosA = Math.Clamp(cosA, -1.0, 1.0);
-                var angle = Math.Acos(cosA);
-                var s = 2 * Math.Sin(angle);
-                if (Math.Abs(s) < 1e-9) s = 1e-9;
-                var axis = new[]
-                {
-                    (R_err[2,1]-R_err[1,2]) / s,
-                    (R_err[0,2]-R_err[2,0]) / s,
-                    (R_err[1,0]-R_err[0,1]) / s
-                };
-                w = [axis[0] * angle, axis[1] * angle, axis[2] * angle];
+                var scale = angle / (2.0 * Math.Sin(angle));
+                for (var i = 0; i < 3; i++)
+                    err[i + 3] = scale * skew[i];
             }
-            err[3] = w[0]; err[4] = w[1]; err[5] = w[2];
+
             return err;
+        }
+
+        private static void ValidateJointAngles(double[] q, string parameterName)
+        {
+            if (q == null || q.Length != 6)
+                throw new ArgumentException("Joint angles must contain exactly 6 values.", parameterName);
+            if (q.Any(angle => !double.IsFinite(angle)))
+                throw new ArgumentException("Joint angles must all be finite.", parameterName);
+        }
+
+        private static void ValidateTarget(double[,] target, string parameterName)
+        {
+            if (target == null || target.GetLength(0) != 4 || target.GetLength(1) != 4)
+                throw new ArgumentException("Target transform must be a 4x4 matrix.", parameterName);
+            for (var row = 0; row < 4; row++)
+                for (var column = 0; column < 4; column++)
+                    if (!double.IsFinite(target[row, column]))
+                        throw new ArgumentException("Target transform values must all be finite.", parameterName);
         }
 
         private static double[]? SolveSymmetric6(double[,] A, double[] b)
@@ -442,6 +532,7 @@ namespace KinematicsRM
 
         public double[][] InverseGeometric(double[,] T_target, int verbose = 0)
         {
+            ValidateTarget(T_target, nameof(T_target));
             ExtractFlangeAndPw(T_target, out var T_flange_target, out var Pw);
             if (verbose > 0)
                 Console.WriteLine($"[InverseGeometric] Pw: ({Pw[0]:F3}, {Pw[1]:F3}, {Pw[2]:F3})");
@@ -693,25 +784,25 @@ namespace KinematicsRM
             {
                 var Twrist = WristForward(q4, q5, q6);
                 var err = WristOrientError(Twrist, Tgoal);
-                var n = Norm3(err);
-                if (n < 5e-3) break;
+                var n = MathUtil.Norm(err);
+                if (n < 1e-8) break;
 
-                var J = new double[3,3];
+                var J = new double[err.Length, 3];
                 var errp = WristOrientError(WristForward(q4+eps,q5,q6), Tgoal);
-                for (var i = 0; i < 3; i++) J[i, 0] = (errp[i] - err[i]) / eps;
+                for (var i = 0; i < err.Length; i++) J[i, 0] = (errp[i] - err[i]) / eps;
                 errp = WristOrientError(WristForward(q4, q5 + eps, q6), Tgoal);
-                for (var i = 0; i < 3; i++) J[i, 1] = (errp[i] - err[i]) / eps;
+                for (var i = 0; i < err.Length; i++) J[i, 1] = (errp[i] - err[i]) / eps;
                 errp = WristOrientError(WristForward(q4, q5, q6 + eps), Tgoal);
-                for (var i = 0; i < 3; i++) J[i, 2] = (errp[i] - err[i]) / eps;
+                for (var i = 0; i < err.Length; i++) J[i, 2] = (errp[i] - err[i]) / eps;
 
                 var JTJ = new double[3,3];
                 var JTe = new double[3];
                 for (var r = 0; r < 3; r++)
                 {
                     for (var c = 0; c < 3; c++)
-                        for (var k = 0; k < 3; k++)
+                        for (var k = 0; k < err.Length; k++)
                             JTJ[r, c] += J[k, r] * J[k, c];
-                    for (var k = 0; k < 3; k++) JTe[r] += J[k, r] * err[k];
+                    for (var k = 0; k < err.Length; k++) JTe[r] += J[k, r] * err[k];
                 }
                 var lambda = 1e-5;
                 JTJ[0, 0] += lambda; JTJ[1, 1] += lambda; JTJ[2, 2] += lambda;
@@ -725,7 +816,7 @@ namespace KinematicsRM
                     var q5t = MathUtil.NormalizeAngle(q5 + scale*dq[1]);
                     var q6t = MathUtil.NormalizeAngle(q6 + scale*dq[2]);
                     var errTest = WristOrientError(WristForward(q4t,q5t,q6t), Tgoal);
-                    if (Norm3(errTest) < n)
+                    if (MathUtil.Norm(errTest) < n)
                     {
                         q4 = q4t; q5 = q5t; q6 = q6t;
                         break;
@@ -747,15 +838,10 @@ namespace KinematicsRM
 
         private double[] WristOrientError(double[,] Twrist, double[,] Tgoal)
         {
-            var err = new double[3];
-            for (var axis = 0; axis < 3; axis++)
-            {
-                var rc = new[] { Twrist[0,axis], Twrist[1,axis], Twrist[2,axis] };
-                var rt = new[] { Tgoal[0,axis], Tgoal[1,axis], Tgoal[2,axis] };
-                var c = MathUtil.Cross(rc, rt);
-                err[0] += c[0]; err[1] += c[1]; err[2] += c[2];
-            }
-            err[0] /= 3.0; err[1] /= 3.0; err[2] /= 3.0;
+            var err = new double[9];
+            for (var r = 0; r < 3; r++)
+                for (var c = 0; c < 3; c++)
+                    err[r * 3 + c] = Tgoal[r, c] - Twrist[r, c];
             return err;
         }
 
@@ -829,16 +915,14 @@ namespace KinematicsRM
             double dp=0;
             for (var i = 0; i < 3; i++) { var d=A[i,3]-B[i,3]; dp += d * d; }
             if (Math.Sqrt(dp) > posTol) return false;
-            double[] acc={0,0,0};
-            for (var axis = 0; axis < 3; axis++)
-            {
-                var ac = new[]{ A[0,axis], A[1,axis], A[2,axis] };
-                var bc = new[]{ B[0,axis], B[1,axis], B[2,axis] };
-                var cr = MathUtil.Cross(ac, bc);
-                for (var i = 0; i < 3; i++) acc[i] += cr[i];
-            }
-            for (var i = 0; i < 3; i++) acc[i] /= 3.0;
-            return Norm3(acc) < oriTol;
+            double orientationErrorSquared = 0;
+            for (var r = 0; r < 3; r++)
+                for (var c = 0; c < 3; c++)
+                {
+                    var difference = A[r, c] - B[r, c];
+                    orientationErrorSquared += difference * difference;
+                }
+            return Math.Sqrt(orientationErrorSquared) < oriTol;
         }
 
         private static bool Duplicate(List<double[]> sols, double[] cand, double tol)

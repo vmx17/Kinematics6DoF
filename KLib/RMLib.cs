@@ -277,8 +277,8 @@ namespace RowMeasureUtility
             };
         }
 
-        // 追加: Modified DH (Craig) 変換
-        // 引数: theta_i, d_i, a_{i-1}, alpha_{i-1}
+        // Modified DH (Craig) transform.
+        // Arguments: theta_i, d_i, a_{i-1}, alpha_{i-1}.
         internal static double[,] MDHTransform(double theta, double d, double aPrev, double alphaPrev)
         {
             double ct = Math.Cos(theta), st = Math.Sin(theta);

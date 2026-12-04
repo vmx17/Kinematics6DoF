@@ -1,7 +1,7 @@
 ﻿using ManipulatorKinematics.Activation;
 using ManipulatorKinematics.Contracts.Services;
-using ManipulatorKinematics.Core.Contracts.Services;
-using ManipulatorKinematics.Core.Services;
+using Kinematics.Core.Contracts.Services;
+using Kinematics.Core.Services;
 using ManipulatorKinematics.Helpers;
 using ManipulatorKinematics.Services;
 using ManipulatorKinematics.ViewModels;

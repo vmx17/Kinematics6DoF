@@ -8,11 +8,14 @@ The implementation is in C#.
 There is one forward kinematics function and two inverse kinematics (IK) functions are in "KLib" project, a core of this repository.  
 Though I still struggling to make adequate prompt, the current "free plan"s are difficult to complete these functions.
 Looking `Forward()`, it almost be completed, with optional pointing, but IK is miserable.  
-- GPT4.1 on GitHub: cannot read pdf but read markdown with TeX formulas. It does not understand MDH. MDH has several convention then I define it cleary as my local convention but it repeat changing only the order of  multiplication of RotX, TransX, RotZ, TransZ. It should not be used for code generation. It show some patches at VisualStudio, sometimes they erase rest of dictation. It tries to force the knowledge it already has into an answer to my question, and ends up giving an incorrect response.   
+
+- GPT4.1 on GitHub: cannot read pdf but read markdown with TeX formulas. It does not understand MDH. MDH has several convention then I define it clearly as my local convention but it repeat changing only the order of multiplication of RotX, TransX, RotZ, TransZ. It should not be used for code generation. It show some patches at VisualStudio, sometimes they erase rest of dictation. It tries to force the knowledge it already has into an answer to my question, and ends up giving an incorrect response.   
 - Gemini flash 2.5: it can solve Inverse Jacobian but not Inverse Geometric. The output cord is partial (default).
 - Gemini-CLI: Great code self simulation tool even it is performance issue, it makes modules and compare performance. But the quality is as same as Gemini pro 2.5. For poor programmer like me, most recommended.  
-- Gemini pro 2.5: Ah... I've run out of this month's limit.  
+- Gemini pro 2.5: Ah... I've run out of this month's limit.
+- The former GPT-generated solver namespaces are now approach-based: `Kinematics.FiniteDifferenceJacobianDls` uses a finite-difference Jacobian, while `Kinematics.AnalyticalJacobianDls` uses an analytical Jacobian. Both use damped least squares; their `InverseMultiStartDls()` methods perform deterministic multi-start searches, not closed-form geometric IK. The two solvers also retain separate MDH parameter sets.
 
+Of course, these results might be changed day by day.
 Anyway, I begin to think that I have to dive into the code generated to make it work correctly (or wait several months?).  
 
 ## Motivation
@@ -31,7 +34,7 @@ This code includes a sample robot: a 6DoF manipulator with joints arranged as Ro
     <div>Fig-1. definition of RTTRTR manipulator</div>
 </div>
 <br>
-'R' refers to a joint where the central axis of the preceding link and the axis of rotation coincide, while 'T' refers to a joint where the central axis of the preceding link and the axis of rotation are orthogonal. From the base to the tip of the robot, these 'R' and 'T' joints are connected in sequence and denoted by combinations such as "RTTRTR".  
+'R' refers to a joint where the central axis of the preceding link and the axis of rotation coincide, while 'T' refers to a joint where the central axis of the preceding link and the axis of rotation are orthogonal. From the base to the tip of the robot, these 'R' and 'T' joints are connected in sequence and denoted by combinations such as "RTTRTR".
 
 Of course, you can add another type in the code but I'm not resposible for it.
 
@@ -47,7 +50,7 @@ The orientation of links and coordinate axes is represented by unit-length vecto
 
 ### Tool coordinate system
 
-The final stage of the manipulator includes a fixed-orientation end-effector, and currently, only one tool is supported per instance. The position and orientation of the tool tip are defined in the local coordinate system $\varSigma_6$ (i.e., the flange coordinate system) as $(X_t, Y_t, Z_t, rx, ry, rz)$, and provided as an array of six double-precision elements. The position of the TCP (Tool Center Point), which serves as the control point of the end-effector, is given by $(X_t, Y_t, Z_t)$, and its orientation is specified by $(rx, ry, rz)$. This orientation indicates how the coordinate system $\varSigma_t$, placed at the TCP position, must be rotated around each axis of $\varSigma_6$ in order to align with $\varSigma_t$ (the origin remains at $(X_t, Y_t, Z_t)$). The order of applying these rotations is $rz \rightarrow ry \rightarrow rx$. Then this defines a tool coordinate system ($\varSigma_t$) at TCP including direction of each axis. Naturally, the $Z_t$ is the direction of the tool point at.
+The final stage of the manipulator includes a fixed-orientation end-effector, and currently, only one tool is supported per instance. The position and orientation of the tool tip are defined in the local coordinate system $\varSigma_6$ (i.e., the flange coordinate system) as $(X_t, Y_t, Z_t, rx, ry, rz)$, and provided as an array of six double-precision elements. The position of the TCP (Tool Center Point), which serves as the control point of the end-effector, is given by $(X_t, Y_t, Z_t)$, and its orientation is specified by $(rx, ry, rz)$. This orientation indicates how the coordinate system $\varSigma_t$, placed at the TCP position, must be rotated around each axis of $\varSigma_6$ in order to align with $\varSigma_t$ (the origin remains at $(X_t, Y_t, Z_t$). The order of applying these rotations is $rz \rightarrow ry \rightarrow rx$. Then this defines a tool coordinate system ($\varSigma_t$) at TCP including direction of each axis. Naturally, the $Z_t$ is the direction of the tool point at.
 The way to define these tools, it is NOT an Euler angle representation. It is the so-called Yaskawa convention.
 
 ### World coordinate ssytem (again)
@@ -61,9 +64,9 @@ The absolute coordinate system $\varSigma_0$ is also referred to as the world co
 The coordinate origin $O_i$ is placed on the Z-axis of joint $i$. The local coordinate system is denoted by $\varSigma_i$. The transformation matrix from the local coordinate system $\varSigma_{i-1}$ to $\varSigma_i$ is represented as $^{i-1}T_i$.
 
 $$
- \boldsymbol{\varSigma_0 \underset{^0T_1}{\Longrightarrow} \varSigma_1 \underset{^1T_2}{\Longrightarrow} \varSigma_2 \underset{^2T_3}{\Longrightarrow} \varSigma_3 \underset{^3T_e}{\Longrightarrow} \varSigma_e \underset{^eT_4}{\Longrightarrow} \varSigma_4 \underset{^4T_5}{\Longrightarrow} \varSigma_5 \underset{^5T_6}{\Longrightarrow} \varSigma_6 \underset{^6T_{t}}{\Longrightarrow} \varSigma_{t} }
+\boldsymbol{\varSigma_0 \underset{^0T_1}{\Longrightarrow} \varSigma_1 \underset{^1T_2}{\Longrightarrow} \varSigma_2 \underset{^2T_3}{\Longrightarrow} \varSigma_3 \underset{^3T_e}{\Longrightarrow} \varSigma_e \underset{^eT_4}{\Longrightarrow} \varSigma_4 \underset{^4T_5}{\Longrightarrow} \varSigma_5 \underset{^5T_6}{\Longrightarrow} \varSigma_6 \underset{^6T_{t}}{\Longrightarrow} \varSigma_{t} }
 $$
- 
+
 Here, $^{6}T_{t}$ represents the transformation from the robot’s axis coordinate system to the tool (end-effector) tip coordinate system. The coordinate system $\varSigma_6$ is regarded as equivalent to the so-called flange coordinate system. The $\varSigma_0$ is the absolute coordinate system. Then the Homogeneous transformation matrices for $^{0}T_{1}$, $^{3}T_{e}$ and $^{6}T_{t}$ are fixed matrices.  
 *Strictly speaking, the TCP (Tool Center Point) is not same as the "tool tip". The TCP is a control reference point, whereas the tool tip refers to a physical position. However, in this context, I treat them as identical.
 
@@ -85,7 +88,6 @@ The $^{i-1}T_i$ transformation is performed in the following sequence:
 3. Rotate by $\theta_i$ around the $z_i$ axis  
 4. Translate by $d_i$ along the $z_i$ axis  
 
-
 The orientation of the robot base coordinate system is aligned with the absolute coordinate axes as described above, and the robot base is assumed to be placed at the origin of the absolute coordinate system.
 
 $\overrightarrow{Z_0} = (0,0,1)$  
@@ -93,16 +95,16 @@ $\overrightarrow{X_0} = (1,0,0)$
 
 In the following table, $\overrightarrow{Z_i}$ and $\overrightarrow{X_i}$ denote the directions of the Z-axis and X-axis of the local coordinate system $\varSigma_i$, respectively. Though these vectors are not part of MDH, they are expressed in the $\varSigma_0$, now which is as same as absolute frame $\varSigma_{abs}$ for confirmation, under the condition that all joint input angles $\theta_i$ are set to zero.
 
-|L|$\alpha_{i-1}$|$a_{i-1}$|$offset+\theta_i$|$d_i$|$\overrightarrow{Z_i}$|$\overrightarrow{X_i}$|
-|---|---:|---:|---:|---:|---|---|
-|0|-|0|0|0|(0,0,1)|(1,0,0)|
-|1|0|0|$\theta_1$|127|(0,0,1)|(1,0,0)|
-|2|$\frac{\pi}{2}$|29.69|$\frac{\pi}{2} + \theta_2$|0|(0,-1,0)|(0,0,1)|
-|3|0|108|$-\frac{\pi}{2}+\theta_3$|0|(0,-1,0)|(1,0,0)|
-|e|$\frac{\pi}{2}$|0|0|-20|(0,0,-1)|(1,0,0)|
-|4|$-\frac{\pi}{2}$|168.98|$-\pi+\theta_4$|0|(0,-1,0)|(-1,0,0)|
-|5|$-\frac{\pi}{2}$|0|$\theta_5$|0|(0,0,-1)|(-1,0,0)|
-|6|0|0|$\theta_6$|24.29|(0,0,-1)|(-1,0,0)|
+| L   | $\alpha_{i-1}$   | $a_{i-1}$ | $offset+\theta_i$          | $d_i$ | $\overrightarrow{Z_i}$ | $\overrightarrow{X_i}$ |
+| --- | ----------------:| ---------:| --------------------------:| -----:| ---------------------- | ---------------------- |
+| 0   | -                | 0         | 0                          | 0     | (0,0,1)                | (1,0,0)                |
+| 1   | 0                | 0         | $\theta_1$                 | 127   | (0,0,1)                | (1,0,0)                |
+| 2   | $\frac{\pi}{2}$  | 29.69     | $\frac{\pi}{2} + \theta_2$ | 0     | (0,-1,0)               | (0,0,1)                |
+| 3   | 0                | 108       | $-\frac{\pi}{2}+\theta_3$  | 0     | (0,-1,0)               | (1,0,0)                |
+| e   | $\frac{\pi}{2}$  | 0         | 0                          | -20   | (0,0,-1)               | (1,0,0)                |
+| 4   | $-\frac{\pi}{2}$ | 168.98    | $-\pi+\theta_4$            | 0     | (0,-1,0)               | (-1,0,0)               |
+| 5   | $-\frac{\pi}{2}$ | 0         | $\theta_5$                 | 0     | (0,0,-1)               | (-1,0,0)               |
+| 6   | 0                | 0         | $\theta_6$                 | 24.29 | (0,0,-1)               | (-1,0,0)               |
 
 where,  
 $a$: link length (length of the common normal line)  
@@ -117,6 +119,7 @@ There may be some MDHs for same pysical manipulator. At first, I've tried one wi
 If you're robot builder, choose one for adequate motor control and weight balance.
 
 The initial posture of the robot is defined below. (Lengths are not to scale.)
+
 <div align="center">
     <img src="./MiRobot.drawio.svg" alt="Fig-1. Local Coodinate System for 6Dof Manipulator" width="400">
     <div>Fig-1. local coodinate system of target manipulator</div>
@@ -141,46 +144,26 @@ There need nine matrices for FK but three of them are fixed. Then IK should be s
 
 "initial posture" means all joint angles $\theta_i = 0$ and equips "null" tool, $(Xt, Yt, Zt, rx, ry, rz) = (0,0,0,0,0,0)$, which is the "TCP position and rotation" on $\varSigma_6$.  
 
-Please note: this is the first plan for this robot. Same size robot can be described with several MDH. So I'll modify this afterwards.
+This document defines the MiRobot MDH model used by the canonical solver below. Other MDH tables may describe the same physical geometry differently, but must be converted and verified against this model before use.
 
-### Forward Kinematics (FK)
+### Maintained kinematics implementation
 
-The FK is easy enough with the MDH. The transformation from the absolute coordinate system to the TCP coordinate system are defined completely with the MDH. Remember, this FK includes the TCP position and direction.  
-- KLib.KinematicsCM.Forward() : based on column major matrix operation
-- KLib.KinematicsRM.Forward() : based on row major matrix operation
+`KLib.KinematicsRM` is the canonical implementation for this README's MiRobot MDH model. It provides forward kinematics, geometric inverse kinematics, and Jacobian DLS inverse kinematics. Its FK/IK behavior is covered by `KLibUT`, including FK-to-IK round trips and warm-started tracking of reachable poses. For NC/CAD path usage and solver limitations, see `Kinematics6DoF.Core/README.md`.
 
-### Inverse Kinematics (IK)
+`Kinematics.FiniteDifferenceJacobianDls` and `Kinematics.AnalyticalJacobianDls` are retained as separately tested solver comparisons; their MDH parameter tables differ from `KinematicsRM`, so they are not interchangeable with the README MiRobot model.
 
-Once I've solved IK by hand. This time is "AI trial". It seems difficult for them especially geometric approach. They know what is MDH but there seems special leading to get correct program, for now.  
+The current MiRobot MDH table makes joints 5 and 6 coaxial. Their individual angles cannot be inferred from a TCP pose; only their combined rotation is identifiable. Consequently, this model has at most five independent Cartesian motion directions, and some otherwise valid-looking 6D TCP targets (for example, an arbitrary translation with orientation held fixed) are unreachable. The path-following test therefore uses a sequence generated by FK, not an arbitrary straight TCP line. If the physical robot has distinct joint-5 and joint-6 axes, its MDH data must be corrected before using this solver.
 
-The 90 degree crank between $O_3$ and $O_4$ is the issue for IK. The fixed crank angle is called "elbow" that oftenly used real industrial manipulators. The crank might be able to remove defining the 4th link is $\overrightarrow{O_3O_4}$ and add some offset angles to $\theta_3$ and $\theta_5$ according to the triangle of $O_3-elbow-O_4$. But, in real world, those offset are not revealed at teaching pendant nor on any robot control languages. Then I wanted to remove such offset.
-
-#### Jacobian approach (confirming)
-
-- KLib.KinematicsRM.InverseJacobian() : based on row major matrix operation
-*The column-major variant of the function is planned to be deprecated.
-
-#### Geometric approach (confirming)
-
-- KLib.KinematicsRM.InverseGeometric() : based on row major matrix operation
-*The column-major variant of the function is planned to be deprecated.
-
-#### About result of geometric IK
-
-The most interesting point in KLib might be result of geometical IK. It output several groups of $\theta_i$ to one tool point and direction. I realized it include a flipped tool at $O_6$, means $\theta_6 = A$ and $A + \frac{\pi}{2}$. Apparently it is wrong. This is not "Flipped" nor "elbow up/down". There might be another error in combination of some joint angles. Are there any omissions in the definition of tool? No. It comes from "geometical" approach. Algebraically, the order of matrix operations is significant, but geometrically, that order carries no meaning. As a result, the IK function may output a 180-degree flipped configuration as a valid IK result. To remove this, check result of FK-IK-FK round trip and check direction of tool might be sufficient.
-Instead of such checking, a couple of flags will be provided that define fixed pose.
+The earlier `KinematicsCM*`, `KinematicsG25P`, numbered RM, and standalone forward-kinematics prototypes were exploratory implementations and have been removed. Use `KinematicsRM` for the README model; use the separately named DLS implementations only for their own parameter tables and comparison tests.
 
 ### Structure of this repository
 
-- KLib : core library project, include kinematics modules
-  - KinematicsRM.cs : kinematics with row-major matrix operation
-  - KinematicsCM.cs : kinematics with column-major matrix operation
-  - KinematicsRMn.cs : where n is integer. kinematics with row-major matrix operation (developing)
-  - KinematicsCMn.cs : where n is integer. kinematics with column-major matrix operation (developing)
+- KLib : core library project, including the canonical `KinematicsRM` solver and separately tested DLS comparisons
 - CheckKLib : console application project, for checking KLib functions
+- CheckSimple : console application for checking canonical RM FK and reachable-pose warm-start tracking
+- KLibUT : automated kinematics tests
 
-All other projects/codes are under development or test codes or just a gabbage.
-The application? There is some projects for it, but no plan to use them for the time moment.
+Other application projects remain outside the scope of the canonical kinematics implementation.
 
 ## Unnecessary addition
 

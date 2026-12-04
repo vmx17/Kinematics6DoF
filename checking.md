@@ -589,9 +589,9 @@ Great! I’ll begin crafting a corrected inverse kinematics function using the J
 
 ---
 ---
-**整理中のフレームインデックス**
+**Frame indices under review**
 
-フレームi-1はtransforms[i]で取得できるのか？例えば、i=0ならtransforms[0]、i=1ならtransforms[1]になるけれど、i=1のときはフレーム0からO0が必要。そのため、axisFrameIdxは各フレーム番号に対応するインデックスを使うべきだと気づいた。今のコードではjoint3がOeを指してしまっているのが誤り。また、DLS法と計算方法に少し問題があり、修正が必要そう。
+Should frame i-1 be retrieved from transforms[i]? For example, i=0 maps to transforms[0], and i=1 maps to transforms[1], but when i=1 the required origin is O0 from frame 0. Therefore, axisFrameIdx should use the index corresponding to each frame number. The current code incorrectly makes joint 3 refer to Oe. The DLS method and its calculation also appear to have issues that need correction.
 # Correcting the Jacobian-based IK function in KinematicsRM2
 
 Your current InverseJacobian implementation is mostly sound (DLS with JJᵀ regularization and axis-angle orientation error), but the Jacobian column construction is wrong due to a misaligned axis frame index for joint 4 (zero-based index 3). The inserted fixed “elbow” transform creates an extra frame in the transform list, and the code currently uses the elbow frame as the axis source for joint 4. This breaks the geometric Jacobian and derails convergence near that segment.
